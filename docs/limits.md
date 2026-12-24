@@ -21,7 +21,8 @@ what it cannot notice.
 | An address cut at the front, fewer than 8 characters of it, or fewer than 8 digits of a hash | The same. |
 | Seven digits of the phone number, or the number inside a longer row of digits | Other numbers would match too. |
 | Base64 whose letter case was changed | It cannot be decoded any more. A list for `grep -i` can find it. |
-| Base64 or hex in lines of fewer than 32 characters, or with other characters than spaces, tabs and `>` at the line breaks | Only a value that fits in one line is found. |
+| Base64 or hex in lines of fewer than 32 characters, or with anything at the line breaks except up to 16 spaces, tabs or `>` at the start of a line | Only a value that fits in one line is found. |
+| UTF-16 text that starts with a mark and has an odd number of other bytes in the middle, or stands behind other UTF-16 text in a gzip file | Everything behind that point is read one byte out of step. |
 | Base32, Ascii85 and other encodings that the README does not name | Not undone. |
 | Values split by markup, such as an address in two pieces of text in a `.docx` file or with a tag inside in HTML | Only the unbroken value is found. |
 | Hashes stored as raw bytes, for example in a binary column of a SQLite file, and hashes written with colons or spaces | Only hex and Base64 are read. A SQL dump writes binary columns as hex. |
