@@ -16,6 +16,12 @@
 | UTF-16 text without a byte order mark | It is searched as raw bytes. |
 | A copy where the encoding is ambiguous | In `a=48656c6c6f`, `=48` is also quoted-printable. If the same text also has a line wrapped in the middle of a copy, that copy can be missed. |
 
+## SQLite files
+
+A `.db` file is searched as raw bytes. The output names the file, not the table, and a long value that SQLite
+splits over several pages can be missed. Rows that were deleted can still be in the file and are then reported.
+Use `sqlite3 shop.db .dump > shop.sql` for table names and complete values.
+
 ## False alarms
 
 - The name and address are random, so a match by chance is very unlikely. There are only 1,600 possible phone

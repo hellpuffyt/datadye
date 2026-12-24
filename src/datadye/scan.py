@@ -1,7 +1,7 @@
 """Find one known person in bytes: as written, escaped, encoded, compressed, hashed or cut short.
 
 Copies are found by decoding what is in the file and looking again, not by searching for a list of
-encoded values: the Base64 of an address depends on everything that stands before it.
+encoded values: a list fails when encodings are wrapped in each other, compressed or broken across lines.
 """
 
 import binascii

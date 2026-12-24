@@ -68,7 +68,7 @@ COPIES = {
     "html": (EMAIL.replace("@", "&#64;"), "email", "HTML-escaped"),
     "html hex": ("".join(f"&#x{ord(c):x};" for c in EMAIL), "email", "HTML-escaped"),
     "json": (json.dumps(EMAIL).replace("@", "\\u0040"), "email", "string-escaped"),
-    "mail in JSON": (
+    "mail in JSON twice": (
         json.dumps(json.dumps(mail("quoted-printable").decode())),
         "email",
         "string-escaped, string-escaped, quoted-printable",

@@ -80,8 +80,8 @@ the tests probably never used the person and a clean result would mean nothing:
 
 ## How it works
 
-You cannot search for the Base64 form of an address, because it depends on what stands before the address.
-So datadye decodes instead. It undoes everything in a file that looks like an encoding, looks at the result,
+A list of encoded forms to search for stops working when encodings are wrapped in each other, compressed or
+broken across lines. So datadye decodes instead. It undoes everything in a file that looks like an encoding, looks at the result,
 and repeats that up to four levels deep.
 
 | Copy | What is found |
@@ -92,8 +92,8 @@ and repeats that up to four levels deep.
 | Cut short | The first 8 or more characters of the address; the first 12 or more digits of a hash. 8 to 11 digits are listed as "too short to be sure" and do not fail the run. |
 | Files | Text, UTF-16 with a byte order mark, SQLite files, `.gz`, and `.zip` with everything based on it, such as `.xlsx` and `.docx` |
 
-In plain SQL dumps it names the table (`COPY` and `INSERT` as written by `pg_dump`, `mysqldump` and
-`sqlite3 .dump`).
+In plain SQL dumps it names the table. This was checked with dumps written by `pg_dump` 17 and the `sqlite3`
+command. Dumps from `mysqldump` use the same `INSERT INTO` lines, but none was tried.
 
 The invented names are nonsense words, the address is at `example.com`, and the phone number is from the
 555-01xx range that is set aside for fiction. Everything follows from the `seed` in the file, so datadye notices when
@@ -119,7 +119,7 @@ Checked on 24 December 2026.
 
 | Tool | What it does | Difference |
 |---|---|---|
-| `grep` | Finds a unique test address as written | Enough for plain copies. With a list of ready-made variants it found 14 of the 33 kinds of copy in datadye's own tests. We chose those kinds, so see [the list](docs/grep.md). |
+| `grep` | Finds a unique test address as written | Goes a long way. With a careful list of 223 variants it found 29 of the 33 kinds of copy in our tests, but only 136 of 300 samples with two encodings inside each other. It does not open archives, name the table, or notice that the person is missing. See [the measurement](docs/grep.md). |
 | [privacy-flow-inspector](https://github.com/Sushant-Nemade/privacy-flow-inspector) | Finds a test person, also encoded and hashed, in recorded browser traffic (HAR files) | Use it for what the browser sends to others. It does not read server logs or database dumps. |
 | [weir](https://github.com/ralis-ai/weir) | Plants fake API keys in AI agents and follows them through traces and logs | About keys, and by its own description not about hashed or shortened values. |
 | [dyetrace](https://github.com/beardthelion/dyetrace) | Plants marked strings in web inputs and looks for them in HTTP responses | A security test of responses, not of stored files. |
