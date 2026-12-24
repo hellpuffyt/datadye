@@ -11,8 +11,11 @@ Python's own encoders and searched them in two ways, before writing the rest.
 | Decoding and looking again | 23 of 23 |
 
 In 20 MB of invented log lines with other people's addresses, tokens and hashes, the second way reported nothing.
-The list missed Base64 inside JSON, wrapped mail, shortened values and nested encodings. So datadye decodes. A
-stronger list, with Base64 at all three positions, is compared in [grep.md](grep.md).
+That list was too weak to be a fair opponent. A careful one with 223 lines, compared in [grep.md](grep.md), finds 29
+of the 33 kinds in the finished tests. It misses gzip and zlib data, Base64 broken across lines, and text where every
+character is escaped. With encodings inside each other it falls behind: 250 of 300 samples with one encoding, 136 with
+two, 88 with three. datadye found all of them. So the case for this tool is nested data, archives, table names, and
+the check that the person was there at all. It is not plain copies.
 
 ## Decisions
 
@@ -33,18 +36,38 @@ stronger list, with Base64 at all three positions, is compared in [grep.md](grep
 
 ## Checked
 
-| System | Python | Result |
-|---|---|---|
-| macOS 27.0.1, Apple M5 | 3.10.21, 3.12.14, 3.14.7 | 99 passed |
-| Debian-based container, Linux 6.8 | 3.12.16 | 99 passed |
-| Alpine container, Linux 6.8 | 3.13.18 | 99 passed |
+The last line of pytest on each system:
+
+```text
+macOS 27.0.1, Apple M5, Python 3.10.21     99 passed in 7.86s
+macOS 27.0.1, Apple M5, Python 3.12.14     99 passed in 7.18s
+macOS 27.0.1, Apple M5, Python 3.14.7      99 passed in 8.07s
+macOS 27.0.1, Apple M5, Python 3.15.3      99 passed in 9.91s
+Alpine container, Linux 6.8, Python 3.13.18            99 passed in 32.46s
+Debian-based container, Linux 6.8, Python 3.12.16      99 passed in 16.44s
+```
+
+The Debian run was made before the last change to a comment in `scan.py` and a label in the tests, and was not repeated.
 
 99 is 76 tests plus 23 deliberate faults, each noticed by the 76.
 
 - `pg_dump` 17.11, plain and with `--inserts`: all planted copies were found, with the right table names. The
   `-Fc` dump was listed as not searched. This was done once by hand; the tests use a dump written in the test.
+- `sqlite3` 3.54.0 `.dump`: the same, also for a value with a line break. Once by hand.
 - 4,000 random inputs with the first bytes of known formats: no crash and no finding.
 - 295 files of installed Python packages: no finding.
 - Speed: 20 MB in 12.8 seconds with 200 MB of memory, on a laptop busy with other work.
 
 Not checked: Windows, dumps written by a real `mysqldump`, logs of a real production system, and CI on GitHub.
+
+## Licences
+
+There are no runtime dependencies. Nothing below is part of the package.
+
+| Used for | What | Licence, from the package's own metadata |
+|---|---|---|
+| Build | setuptools | MIT |
+| Checks | pytest 9.0.3, mypy 1.19.1, ruff 0.14.10 | MIT |
+| Pictures | Pillow 12.0.0 | MIT-CMU |
+
+The pictures show text in Menlo, the font that comes with macOS. The font file is not in this repository.
