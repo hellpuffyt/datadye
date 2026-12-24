@@ -55,27 +55,30 @@ and again until the depth limit, and gzip data made by macOS was taken for noise
 
 ## Checked
 
-The last line of pytest on each system:
+The last line of pytest on each system, all with the code after the review. The machine was very busy, so the times
+say little:
 
 ```text
-macOS 27.0.1, Apple M5, Python 3.10.21     99 passed in 7.86s
-macOS 27.0.1, Apple M5, Python 3.12.14     99 passed in 7.18s
-macOS 27.0.1, Apple M5, Python 3.14.7      99 passed in 8.07s
-macOS 27.0.1, Apple M5, Python 3.15.3      99 passed in 9.91s
-Alpine container, Linux 6.8, Python 3.13.18            99 passed in 32.46s
-Debian-based container, Linux 6.8, Python 3.12.16      99 passed in 16.44s
+macOS 27.0.1, Apple M5, Python 3.10.21       201 passed in 34.45s
+macOS 27.0.1, Apple M5, Python 3.12.14       201 passed in 70.09s (0:01:10)
+macOS 27.0.1, Apple M5, Python 3.14.7        201 passed in 30.34s
+macOS 27.0.1, Apple M5, Python 3.15.3        201 passed in 59.73s
+Alpine container, Linux 6.8, Python 3.13.18  201 passed in 625.22s (0:10:25)
 ```
 
-The Debian run was made before the last change to a comment in `scan.py` and a label in the tests, and was not repeated.
+A Debian-based container passed the 99 tests from before the review. It was not available for the new ones.
 
-99 is 76 tests plus 23 deliberate faults, each noticed by the 76.
+201 is 164 tests plus 37 deliberate faults. Each fault has to be noticed by the test that is named for it.
 
-- `pg_dump` 17.11, plain and with `--inserts`: all planted copies were found, with the right table names. The
-  `-Fc` dump was listed as not searched. This was done once by hand; the tests use a dump written in the test.
-- `sqlite3` 3.54.0 `.dump`: the same, also for a value with a line break. Once by hand.
-- 4,000 random inputs with the first bytes of known formats: no crash and no finding.
-- 295 files of installed Python packages: no finding.
-- Speed: 20 MB in 12.8 seconds with 200 MB of memory, on a laptop busy with other work.
+- `pg_dump` 17.11, plain and with `--column-inserts`: all planted copies were found, with the right table names. One
+  copy stood behind a line of text that begins like an `INSERT`; it was listed under the file alone. The `-Fc` dump was
+  listed as not searched. This was done by hand; the tests use a dump written in the test.
+- `sqlite3` 3.54.0 `.dump`: all found, also in a value with a line break. By hand.
+- 10 MB of invented log lines, 20 MB of random bytes and 12 MB of random Base64: no finding and no false "not
+  searched".
+- 3,000 random chains of one to four encodings with text in front: one missed, the ambiguous case in
+  [limits.md](limits.md), and that run was reported as incomplete.
+- Speed: 5 MB of log lines in 5.0 seconds of processor time with 60 MB of memory, on a very busy laptop.
 
 Not checked: Windows, dumps written by a real `mysqldump`, logs of a real production system, and CI on GitHub.
 
