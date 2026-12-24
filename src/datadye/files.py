@@ -5,31 +5,24 @@ import os
 import re
 import stat
 import zipfile
-import zlib
 from bisect import bisect_right
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple
 
-from datadye.scan import LIMIT, Finder, decompress
+from datadye import scan
+from datadye.scan import CLOSED, CLOSED_START, Finder, wrap
 
-# Formats that hold text in a way this program does not undo.
-CLOSED = {
-    b"%PDF-": "PDF",
-    b"PGDMP": "pg_dump custom format; use plain SQL",
-    b"PAR1": "Parquet",
-    b"BZh": "bzip2",
-    b"\xfd7zXZ\x00": "xz",
-    b"\x28\xb5\x2f\xfd": "zstd",
-    b"\x04\x22\x4d\x18": "lz4",
-    b"7z\xbc\xaf\x27\x1c": "7-Zip",
-    b"Rar!\x1a\x07": "RAR",
-}
+NAME = rb"""(?P<%b>["`\[]?[A-Za-z_][\w$]{0,62}["`\]]?(?:\.["`\[]?[A-Za-z_][\w$]{0,62}["`\]]?){0,2})"""
+COLUMNS = rb"\s*(?:\([^()\n]*\)\s*)?"
 STATEMENT = re.compile(
-    rb"^(?:(?P<copy>COPY)[ ]+(?P<copied>[^\s(]+)"
-    rb"|(?:INSERT(?:[ ]+IGNORE)?[ ]+INTO|REPLACE[ ]+INTO)[ ]+(?P<inserted>[^\s(]+)"
-    rb"|(?P<end>\\\.)|(?:CREATE|ALTER|DROP|SET|SELECT|UPDATE|DELETE|--))",
+    rb"^(?:COPY[ ]+" + NAME % b"copied" + COLUMNS + rb"FROM[ ]+stdin"
+    rb"|(?:INSERT(?:[ ]+IGNORE)?[ ]+INTO|REPLACE[ ]+INTO)[ ]+"
+    + NAME % b"inserted"
+    + COLUMNS
+    + rb"(?:VALUES|SELECT|OVERRIDING)"
+    rb"|(?P<end>\\\.)|(?:COPY|INSERT|REPLACE|CREATE|ALTER|DROP|SET|SELECT|UPDATE|DELETE|--))",
     re.MULTILINE,
 )
 MAX_NESTING = 5
@@ -48,51 +41,66 @@ class Result(NamedTuple):
     searched: int
     findings: list[Finding]
     unread: list[tuple[str, str]]
+    skipped: list[str]
+
+
+def matches(place: str, patterns: list[str]) -> bool:
+    return any(place == pattern or fnmatchcase(place, pattern) for pattern in patterns)
 
 
 def search(paths: list[Path], finder: Finder, skip: list[str], person_file: Path) -> Result:
-    """Search files and directories. Nothing is left out in silence."""
+    """Search files and directories, and their names. List what could not be read or was skipped."""
+    result = Result(0, [], [], [])
     searched = 0
-    findings: list[Finding] = []
-    unread: list[tuple[str, str]] = []
-    for path, problem in walk(paths, unread):
+    for path, problem in walk(paths, result.unread):
         name = path.as_posix()
-        if any(fnmatchcase(name, pattern) for pattern in skip):
+        if matches(name, skip):
+            result.skipped.append(name)
             continue
+        finder.start_file()
         try:
             if not problem and person_file.exists() and path.samefile(person_file):
+                continue
+            result.findings.extend(look_at_name(name, name if path in paths else path.name, finder))
+            if not problem and path.is_dir():
                 continue
             if not problem and not stat.S_ISREG(path.stat().st_mode):
                 problem = "not a regular file"
             if problem:
                 raise OSError(problem)
             with path.open("rb") as file:
-                data = file.read(LIMIT + 1)
+                data = file.read(scan.LIMIT + 1)
         except OSError as error:
-            unread.append((name, error.strerror or str(error)))
+            result.unread.append((name, error.strerror or str(error)))
             continue
-        if len(data) > LIMIT:
-            unread.append((name, f"only the first {LIMIT >> 20} MiB"))
-            data = data[:LIMIT]
+        if len(data) > scan.LIMIT:
+            result.unread.append((name, f"only the first {scan.LIMIT >> 20} MiB"))
+            data = data[: scan.LIMIT]
         searched += 1
-        findings += look(name, data, finder, unread, 0)
-    return Result(searched, findings, unread)
+        result.findings.extend(look(name, data, finder, result.unread, 0))
+    return result._replace(searched=searched)
+
+
+def look_at_name(place: str, name: str, finder: Finder) -> list[Finding]:
+    hits = {(hit.field, wrap("in the name", hit.form), hit.sure) for hit in finder.find(os.fsencode(name))}
+    return [Finding(place, None, field, form, sure, 1) for field, form, sure in sorted(hits)]
 
 
 def walk(paths: list[Path], unread: list[tuple[str, str]]) -> Iterator[tuple[Path, str]]:
+    """List files, and folders because of their names."""
+
     def failed(error: OSError) -> None:
         unread.append((Path(error.filename).as_posix(), error.strerror or "cannot be listed"))
 
     seen = set()
     for path in paths:
-        if not path.is_dir():
-            files = [(path, "")]
-        else:
-            files = []
+        files = [(path, "")]
+        if path.is_dir():
             for folder, folders, names in os.walk(path, onerror=failed):
                 folders.sort()
-                files += [(Path(folder, f), "link to a directory") for f in folders if Path(folder, f).is_symlink()]
-                files += [(Path(folder, name), "") for name in sorted(names)]
+                for name in sorted(folders + names):
+                    file = Path(folder, name)
+                    files.append((file, "link to a directory" if name in folders and file.is_symlink() else ""))
         for file, problem in files:
             if file not in seen:
                 seen.add(file)
@@ -104,17 +112,24 @@ def look(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], 
     if nesting > MAX_NESTING:
         unread.append((name, "too many archives inside each other"))
         return []
-    if data[:2] == b"\x1f\x8b":
-        plain, problem = decompress(data, LIMIT)
-        if problem:
-            unread.append((name, problem))
-        return look(name, plain, finder, unread, nesting + 1)
-    if data[:4] == b"PK\x03\x04":
-        return look_in_zip(name, data, finder, unread, nesting + 1)
-    for magic, kind in CLOSED.items():
-        if data.startswith(magic):
-            unread.append((name, kind))
-            return []
+    if data[:2] in (b"\x1f\x8b", b"\x78\x01", b"\x78\x5e", b"\x78\x9c", b"\x78\xda"):
+        plain, end, problem = finder.unpack(data, 0, scan.LIMIT)
+        is_gzip = data[:1] == b"\x1f"
+        if is_gzip or not problem or len(plain) > 256:  # else it is text such as "x^2"
+            if not problem and data[end:].strip(b"\0"):
+                problem = "other data after the compressed data"
+            if problem:
+                unread.append((name, problem))
+            return look(name, plain, finder, unread, nesting + 1)
+    findings = []
+    zip_end = data.rfind(b"PK\x05\x06", -65557)
+    if data[:4] == b"PK\x03\x04" or (zip_end >= 0 and zipfile.is_zipfile(io.BytesIO(data))):
+        findings = look_in_zip(name, data, finder, unread, nesting + 1)
+        data = data[: max(0, data.find(b"PK"))]  # a program can stand in front of the archive
+    closed = CLOSED_START.match(data)
+    if closed:
+        unread.append((name, list(CLOSED)[(closed.lastindex or 1) - 1]))
+        return findings
     if data[257:262] == b"ustar":  # its members can be compressed again
         unread.append((name, "tar archive; unpack it first"))
         return []
@@ -123,13 +138,15 @@ def look(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], 
 
     binary = b"\0" in data[:8192]
     tables = [] if binary or ".sql" not in name.lower() else list(find_tables(data))
-    groups: dict[tuple[str, str, str, bool], list[int]] = {}
+    groups: dict[tuple[str, str, str, bool], set[int]] = {}
     for hit in finder.find(data):
         index = bisect_right(tables, (hit.start, "\U0010ffff")) - 1
         table = tables[index][1] if index >= 0 else ""
         place = f"{name}:{table}" if table else name
-        groups.setdefault((place, hit.field, hit.form, hit.sure), []).append(hit.start)
-    findings = [
+        groups.setdefault((place, hit.field, hit.form, hit.sure), set()).add(hit.start)
+    unread += [(name, problem) for problem in sorted(finder.problems)]
+    finder.problems.clear()
+    findings += [
         Finding(place, None if binary else data.count(b"\n", 0, min(starts)) + 1, field, form, sure, len(starts))
         for (place, field, form, sure), starts in groups.items()
     ]
@@ -138,24 +155,25 @@ def look(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], 
 
 def look_in_zip(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], nesting: int) -> list[Finding]:
     findings = []
-    room = LIMIT
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for member in archive.infolist():
                 place = f"{name}!{member.filename}"
+                findings += look_at_name(place, member.filename, finder)
                 try:
                     with archive.open(member) as file:
-                        plain = file.read(room + 1)
-                except (OSError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error) as error:
-                    unread.append((place, str(error)))
+                        plain = file.read(finder.room + 1)
+                except Exception as error:  # damaged archives fail in too many ways to list
+                    unread.append((place, str(error) or type(error).__name__))
                     continue
-                if len(plain) > room:
-                    unread.append((name, f"only the first {LIMIT >> 20} MiB"))
-                    break
-                room -= len(plain)
-                findings += look(place, plain, finder, unread, nesting)
-    except (zipfile.BadZipFile, ValueError) as error:
-        unread.append((name, str(error)))
+                if len(plain) > finder.room:
+                    unread.append((place, f"unpacks to more than {scan.LIMIT >> 20} MiB"))
+                    plain = plain[: finder.room]
+                finder.room -= len(plain)
+                if not member.is_dir():
+                    findings += look(place, plain, finder, unread, nesting)
+    except Exception as error:
+        unread.append((name, str(error) or type(error).__name__))
     return findings
 
 
@@ -165,6 +183,6 @@ def find_tables(dump: bytes) -> Iterator[tuple[int, str]]:
     for match in STATEMENT.finditer(dump):
         if copying and not match["end"]:
             continue  # a row of data that looks like SQL
-        copying = bool(match["copy"])
+        copying = bool(match["copied"])
         table = match["copied"] or match["inserted"] or b""
         yield match.start(), re.sub(r'["`\[\]]', "", table.decode("utf-8", "replace"))

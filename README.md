@@ -56,7 +56,7 @@ the tests probably never used the person and a clean result would mean nothing:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/missing-dark.png">
-  <img src="docs/images/missing-light.png" width="651" alt="datadye prints: expected, but the person is not there: out/dump.sql:users. One file searched, no unexpected copy found, but the search is incomplete.">
+  <img src="docs/images/missing-light.png" width="618" alt="datadye prints: expected, but the person is not there: out/dump.sql:users. 1 file searched: not a clean result, because this person is nowhere.">
 </picture>
 
 ## In your own tests
@@ -64,33 +64,34 @@ the tests probably never used the person and a clean result would mean nothing:
 1. Run `datadye new > person.json` before the tests, and let them sign up with the `name`, `email` and
    `phone` from that file.
 2. After the tests, collect the logs, a plain SQL dump, exports and caught mail in one directory.
-3. Run `datadye find`, with one `--expect` for each place where the person belongs.
+3. Run `datadye find`, with one `--expect` for each place where the person belongs. Include at least one such
+   place, for example the dump with the users table: a person found nowhere is never a clean result.
 
 | Option | Meaning |
 |---|---|
-| `--expect PLACE` | The person belongs here. A place is written as in the output, without the line: `out/app.log`, `out/dump.sql:users`, `out/export.xlsx!xl/sharedStrings.xml`. `*` stands for anything. |
-| `--skip PATH` | Do not search these files. `*` stands for anything. |
+| `--expect PLACE` | The person belongs here. A place is written as in the output, without the line: `out/app.log`, `out/dump.sql:users`, `out/export.xlsx!xl/sharedStrings.xml`. `*` stands for anything. Any part of the person is enough, for example only the last name. |
+| `--skip PATH` | Do not search these files. `*` stands for anything. The number of skipped files is printed. |
 | `--json` | Print one JSON object, with the same sections and `exit_code`. |
 
 | Exit code | Meaning |
 |---|---|
-| 0 | No unexpected copy. |
+| 0 | The person was found, and only where expected. |
 | 1 | At least one unexpected copy. |
-| 2 | No unexpected copy, but the search is incomplete: a file could not be read, or an expected copy is missing. Also wrong arguments. |
+| 2 | No unexpected copy, but this is not a clean result: something could not be read, an expected copy is missing, or the person is nowhere. Also wrong arguments. |
 
 ## How it works
 
 A list of encoded forms to search for stops working when encodings are wrapped in each other, compressed or
 broken across lines. So datadye decodes instead. It undoes everything in a file that looks like an encoding, looks at the result,
-and repeats that up to four levels deep.
+and repeats that up to eight levels deep. If there is more, it says so and ends with exit code 2.
 
 | Copy | What is found |
 |---|---|
 | Plain | Any letter case; phone numbers in the usual spellings; the first or last name alone |
-| Encoded | URL encoding, Base64 and Base64url, hex, HTML and string escapes, quoted-printable, gzip or zlib data inside Base64 or hex |
+| Encoded | URL encoding, Base64 and Base64url, hex, HTML and string escapes, quoted-printable, UTF-16 and UTF-32, gzip or zlib data inside other data. Text attached to the front, such as a URL path, does not matter. |
 | Hashed | MD5, SHA-1, SHA-256 and SHA-512 of the usual spellings, in hex or Base64, without a salt |
-| Cut short | The first 8 or more characters of the address; the first 12 or more digits of a hash. 8 to 11 digits are listed as "too short to be sure" and do not fail the run. |
-| Files | Text, UTF-16 with a byte order mark, SQLite files, `.gz`, and `.zip` with everything based on it, such as `.xlsx` and `.docx` |
+| Cut short or changed | The first 8 or more characters of the address, also with other text behind them, as in a user name made from it; the first 12 or more digits of a hash. 8 to 11 digits, or 8 characters with other text behind them, are listed as "too short to be sure" and do not fail the run. |
+| Files | Text, SQLite files, `.gz`, zlib files, and `.zip` with everything based on it, such as `.xlsx` and `.docx`. Names of files, folders and archive members are searched too. |
 
 In plain SQL dumps it names the table. This was checked with dumps written by `pg_dump` 17 and the `sqlite3`
 command. Dumps from `mysqldump` use the same `INSERT INTO` lines, but none was tried.
@@ -108,7 +109,7 @@ somebody puts in other data.
 - **It does not look into PDF, Parquet, tar, bzip2, xz, zstd or `pg_dump -Fc` files.** It lists them as "not
   searched" and ends with exit code 2, until you unpack or `--skip` them. It cannot recognise every closed
   format, and it does not read text in pictures.
-- **It is not fast.** It read about 1.6 MB per second in one measurement, and it holds each file in memory.
+- **It is not fast.** It read about 1 MB per second in one measurement on a busy laptop, and it holds each file in memory.
 - **It does not watch browser traffic.** See the next section.
 
 [docs/limits.md](docs/limits.md) has the details.
@@ -119,7 +120,7 @@ Checked on 24 December 2026.
 
 | Tool | What it does | Difference |
 |---|---|---|
-| `grep` | Finds a unique test address as written | Goes a long way. With a careful list of 223 variants it found 29 of the 33 kinds of copy in our tests, but only 136 of 300 samples with two encodings inside each other. It does not open archives, name the table, or notice that the person is missing. See [the measurement](docs/grep.md). |
+| `grep` | Finds a unique test address as written | Goes a long way, and `zgrep` opens `.gz` files too. With a careful list of 223 variants it found 29 of the 33 kinds of copy in our tests, but only 136 of 300 samples with two encodings inside each other. The list also finds some copies that datadye misses, such as Base64 in lower case. Neither names the table or notices that the person is missing. See [the measurement](docs/grep.md). |
 | [privacy-flow-inspector](https://github.com/Sushant-Nemade/privacy-flow-inspector) | Finds a test person, also encoded and hashed, in recorded browser traffic (HAR files) | Use it for what the browser sends to others. It does not read server logs or database dumps. |
 | [weir](https://github.com/ralis-ai/weir) | Plants fake API keys in AI agents and follows them through traces and logs | About keys, and by its own description not about hashed or shortened values. |
 | [dyetrace](https://github.com/beardthelion/dyetrace) | Plants marked strings in web inputs and looks for them in HTTP responses | A security test of responses, not of stored files. |
@@ -136,7 +137,7 @@ pytest
 ```
 
 The tests plant copies with the encoders of Python's standard library, never with datadye's own code. Then
-`tests/test_faults.py` breaks the program in 23 places, one at a time, and checks that the other tests
+`tests/test_faults.py` breaks the program in 37 places, one at a time, and checks that the other tests
 notice. CI runs them on Linux and macOS.
 
 ## Licence

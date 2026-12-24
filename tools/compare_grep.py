@@ -51,30 +51,50 @@ ENCODERS = {
     "gzip in Base64": lambda data: base64.b64encode(gzip.compress(data, mtime=0)),
 }
 
-with tempfile.TemporaryDirectory() as folder:
-    patterns = Path(folder, "variants.txt")
-    patterns.write_text("\n".join(sorted(set(variants()))) + "\n")
-    finder, sample, found = Finder(PERSON), Path(folder, "sample"), [0, 0]
-    print(f"{'planted copy':22}{'grep':6}datadye")
-    for name, (data, _, _) in COPIES.items():
-        sample.write_bytes(data if isinstance(data, bytes) else data.encode())
-        grep = subprocess.run(["grep", "-a", "-i", "-q", "-F", "-f", patterns, sample]).returncode == 0
-        dye = any(finder.find(sample.read_bytes()))
-        found[0] += grep
-        found[1] += dye
-        print(f"{name:22}{'yes' if grep else '-':6}{'yes' if dye else '-'}")
-    print(f"{'found':22}{found[0]:<6}{found[1]} of {len(COPIES)}")
+# Copies that a list finds by chance or without looking at what stands around them
+FOR_GREP = {
+    "Base64 in lower case": base64.b64encode(EMAIL.encode()).lower(),
+    "phone in other digits": f"id=77{DIGITS[1:]}99".encode(),
+}
 
-    print(f"\n{'random encoders':22}{'grep':6}datadye   of 300 samples each")
+
+def compare(samples):
+    """Return the names that grep finds, and the names that datadye is sure about."""
+    with tempfile.TemporaryDirectory() as folder:
+        patterns, data = Path(folder, "variants.txt"), Path(folder, "samples")
+        patterns.write_text("\n".join(sorted(set(variants()))) + "\n")
+        data.mkdir()
+        for name, sample in samples.items():
+            Path(data, name).write_bytes(sample)
+        command = ["grep", "-a", "-i", "-r", "-l", "-F", "-f", patterns, data]
+        lines = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
+    finder = Finder(PERSON)
+    return {Path(line).name for line in lines}, {
+        name for name, sample in samples.items() if any(hit.sure for hit in finder.find(sample))
+    }
+
+
+def table(samples):
+    grep, dye = compare(samples)
+    for name in samples:
+        print(f"{name:26}{'yes' if name in grep else '-':6}{'yes' if name in dye else '-'}")
+    print(f"{'found':26}{len(grep):<6}{len(dye)} of {len(samples)}\n")
+
+
+print(f"{'planted copy':26}{'grep':6}datadye")
+table({name: data if isinstance(data, bytes) else data.encode() for name, (data, _, _) in COPIES.items()})
+print("copies that a list finds and datadye does not")
+table(FOR_GREP)
+print(f"{'random encoders':26}{'grep':6}datadye   of 300 samples each")
+for prefix in (b"", b"GET /api/", b"session-"):
     choose = random.Random(1)
     for count in (1, 2, 3):
-        found = [0, 0]
-        for _ in range(300):
+        samples = {}
+        for number in range(300):
             data = f"{'x' * choose.randrange(80)} {choose.choice([EMAIL, NAME, PHONE])} is the customer".encode()
             for _ in range(count):
                 data = choose.choice(list(ENCODERS.values()))(data)
-            sample.write_bytes(data)
-            found[0] += subprocess.run(["grep", "-a", "-i", "-q", "-F", "-f", patterns, sample]).returncode == 0
-            found[1] += any(finder.find(data))
-        print(f"{f'{count} inside each other' if count > 1 else 'one':22}{found[0]:<6}{found[1]}")
-    print(f"\nThe list for grep has {len(set(variants()))} lines.")
+            samples[str(number)] = prefix + data
+        grep, dye = compare(samples)
+        print(f"{prefix.decode():11}{count} encoder{'s' if count > 1 else ' ':6}{len(grep):<6}{len(dye)}")
+print(f"\nThe list for grep has {len(set(variants()))} lines.")

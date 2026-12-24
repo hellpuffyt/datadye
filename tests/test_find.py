@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from datadye import files
+from datadye import scan
 from datadye.cli import main
 from datadye.files import search
 from datadye.person import invent, load
@@ -77,8 +77,8 @@ COPIES = {
     "mail quoted": (mail("quoted-printable"), "email", "quoted-printable"),
     "hex": (json.dumps({"to": EMAIL}).encode().hex(), "email", "hex"),
     "hex odd": ("a" + EMAIL.encode().hex(), "email", "hex"),
-    "gzip in Base64": (packed(gzip.compress(EMAIL.encode())), "email", "Base64 of compressed data"),
-    "zlib in hex": (zlib.compress(EMAIL.encode()).hex(), "email", "hex of compressed data"),
+    "gzip in Base64": (packed(gzip.compress(EMAIL.encode())), "email", "Base64, compressed"),
+    "zlib in hex": (zlib.compress(EMAIL.encode()).hex(), "email", "hex, compressed"),
     "url in Base64": (packed(urllib.parse.quote(EMAIL, safe="").encode()), "email", "Base64, URL-encoded"),
     "sha256": (SHA, "email", "SHA-256 hash"),
     "sha256 upper": (SHA.upper(), "email", "SHA-256 hash"),
@@ -128,7 +128,6 @@ def test_other_people_are_not_found(finder):
         text = json.dumps(other) + hashlib.sha256(other["email"].encode()).hexdigest()
         assert found(finder, text) == set()
         assert found(finder, packed(text.encode())) == set()
-    assert found(finder, EMAIL[:14] + "zz@example.com") == set()
     assert found(finder, f"9{DIGITS[1:]}") == found(finder, f"{DIGITS}0") == set()
 
 
@@ -207,14 +206,14 @@ def test_the_readable_part_of_a_damaged_file_is_searched(folder, tmp_path, capsy
 
 
 def test_size_limits_are_reported(folder, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(files, "LIMIT", 1 << 20)
+    monkeypatch.setattr(scan, "LIMIT", 1 << 20)
     late = b"\0" * (1 << 20) + EMAIL.encode()
     (folder / "big.bin").write_bytes(late)
     (folder / "bomb.gz").write_bytes(gzip.compress(late))
     with zipfile.ZipFile(folder / "bomb.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("x", late)
     assert look(tmp_path) == 2
-    assert places(report(capsys)["not_searched"], folder) == ["big.bin", "bomb.gz", "bomb.zip"]
+    assert places(report(capsys)["not_searched"], folder) == ["big.bin", "bomb.gz", "bomb.zip!x"]
 
 
 DUMP = f"""\
@@ -240,16 +239,15 @@ def test_tables_of_a_dump_are_named(folder, tmp_path, capsys):
 
 
 def test_expected_place_without_the_person_is_a_failure(folder, tmp_path, capsys):
-    (folder / "dump.sql").write_text("COPY public.users (id) FROM stdin;\n\\.\n")
-    assert look(tmp_path) == 0
-    capsys.readouterr()
-    assert look(tmp_path, "--expect", "*/dump.sql:public.users") == 2
+    (folder / "dump.sql").write_text(f"COPY public.users (id) FROM stdin;\n\\.\nCOPY a (b) FROM stdin;\n{EMAIL}\n")
+    assert look(tmp_path, "--expect", "*/dump.sql:public.users", "--expect", "*:a") == 2
     assert report(capsys)["expected_but_missing"] == ["*/dump.sql:public.users"]
 
 
 def test_possible_copies_do_not_fail_the_build(folder, tmp_path, capsys):
     (folder / "app.log").write_text(f"user {SHA[:9]} ok\n")
-    assert look(tmp_path) == 0
+    (folder / "used.txt").write_text(EMAIL)
+    assert look(tmp_path, "--expect", "*/used.txt") == 0
     assert len(report(capsys)["possible"]) == 1
 
 
@@ -289,7 +287,7 @@ def test_searching_changes_nothing(folder):
 def test_the_person_file_itself_is_not_a_leak(folder, capsys):
     (folder / "person.json").write_text(json.dumps(PERSON))
     (folder / "app.log").write_text("quiet\n")
-    assert main(["find", str(folder / "person.json"), str(folder)]) == 0
+    assert main(["find", str(folder / "person.json"), str(folder)]) == 2
     assert "nowhere" in capsys.readouterr().out
 
 

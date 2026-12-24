@@ -1,19 +1,32 @@
 # Limits
 
-## Missed copies
+datadye should never sound clean when something was not searched. So there are two lists: what it reports, and
+what it cannot notice.
+
+## Reported as "not searched", with exit code 2
+
+- PDF, Parquet, tar, bzip2, xz, zstd, lz4, 7-Zip, RAR and `pg_dump -Fc` files, and the same formats or a zip file
+  inside Base64 or hex, for example a mail attachment. Unpack them first.
+- Compressed data that is cut off or damaged. What can still be read is searched.
+- More than eight encodings inside each other, more than five archives inside each other.
+- More than 16 MiB from one piece of compressed data inside other data, or more than 512 MiB from one file.
+- Files and folders that cannot be read, and links to folders.
+
+## Missed without a word
 
 | Not found | Why, and what to do |
 |---|---|
 | Salted or keyed hashes, bcrypt, encrypted data | They cannot be recognised without the key. |
 | Masked values: `t***@example.com`, `***-0143` | Too little is left to be sure whose they are. |
-| Fewer than 8 characters of the address, or fewer than 8 digits of a hash | The same. |
+| An address cut at the front, fewer than 8 characters of it, or fewer than 8 digits of a hash | The same. |
+| Seven digits of the phone number, or the number inside a longer row of digits | Other numbers would match too. |
+| Base64 whose letter case was changed | It cannot be decoded any more. A list for `grep -i` can find it. |
+| Hex with spaces, as from `hexdump -C`; octal escapes; lists of byte numbers in JSON | Not undone. |
 | Other hash algorithms, or a hash of a spelling that is not tried | datadye tries the value as given, in lower and in upper case, the part before the `@`, each name alone, and seven spellings of the phone number. |
 | Data compressed without a gzip or zlib header, such as SAML redirects | It cannot be told apart from noise. |
-| An `.xlsx` or other zip file inside a Base64 mail attachment | Only gzip and zlib are opened inside an encoding. Save attachments as files. |
-| More than four encodings inside each other | A fixed limit. |
-| More than the first 16 MiB of compressed data inside an encoding | A fixed limit. This one is not reported. |
-| Text in pictures, unusual binary formats | Known closed formats are listed as "not searched"; an unknown one is searched as raw bytes. |
-| UTF-16 text without a byte order mark | It is searched as raw bytes. |
+| zlib data inside other data that is cut off within its first few words | The same. |
+| Text in pictures; unusual binary formats; bzip2 or zip data in the middle of a binary file | Unknown formats are searched as raw bytes. |
+| The original file name stored inside a `.gz` file | Only the content and the present name are searched. |
 | A copy where the encoding is ambiguous | In `a=48656c6c6f`, `=48` is also quoted-printable. If the same text also has a line wrapped in the middle of a copy, that copy can be missed. |
 
 ## SQLite files
@@ -32,17 +45,19 @@ Use `sqlite3 shop.db .dump > shop.sql` for table names and complete values.
 ## Places
 
 - The table name comes from the last `COPY` or `INSERT` line before the copy. A text value that itself contains a
-  line starting with `INSERT INTO` can shift it in dumps that keep line breaks inside values.
-- `--expect` accepts every form in that place. If `users` may hold the address but not its hash, check that
+  complete `INSERT INTO ... VALUES` line can shift it, in dumps that keep line breaks inside values.
+- Tables whose names have spaces or letters outside ASCII are not named. The place is then the file alone.
+- `--expect` is satisfied by any part of the person, for example the last name alone, and accepts every form in
+  that place. If `users` may hold the address but not its hash, check that
   yourself.
 - The line is where an encoded block starts, not where the copy is inside it.
 - A line in a compressed file or archive member counts in the unpacked text.
 
 ## Size and speed
 
-A file, or what it unpacks to, is read up to 512 MiB; more is reported as "not searched". One file of 20 MB with
-log lines, JSON and Base64 took 12.8 seconds and 200 MB of memory on an Apple laptop that was also busy with
-other work.
+A file is read up to 512 MiB, and everything unpacked from it shares one budget of the same size. One file of 5 MB with
+log lines, JSON and Base64 took 5 seconds of processor time and 60 MB of memory on an Apple laptop that was very
+busy with other work.
 
 ## Test accounts that need real mail
 

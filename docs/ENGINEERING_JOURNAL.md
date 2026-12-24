@@ -34,6 +34,25 @@ the check that the person was there at all. It is not plain copies.
 | 6,000 random chains of one to three encodings | 14 missed, nearly all mail with wrapped lines stored in JSON, because `\n` was not undone | One missed: the ambiguous case in [limits.md](limits.md) |
 | Fault test | Nothing noticed when the person file itself was searched | A test for it |
 
+## Independent review
+
+A reviewer who had not built it tried to break it and advised to fix these before publishing. Each reproduction is
+now a test in `tests/test_review.py`; before the changes, 52 of its 73 cases failed.
+
+| Finding | Now |
+|---|---|
+| Base64, compressed data and hashes were missed when a URL path or a word was attached to the front. The published random samples never had one | Found at any position. The samples now include prefixes |
+| User names made from the address were dropped on purpose | Found |
+| Limits inside encodings were silent, against our own rule | Eight levels instead of four, UTF-16 without a mark, zlib files and zip files behind a program are searched; the rest is reported |
+| Names of files, folders and archive members were not searched | Searched |
+| A person found nowhere gave exit code 0 | Exit code 2, and `person_found` in the JSON |
+| A damaged LZMA member stopped the run with the exit code for "copy found" | Reported, and the search goes on |
+| A text line could be printed as a table name | Only names in a complete statement, in the form of a name |
+| Small files could cost much time or memory | One unpacking budget for each file, and escapes are undone in parts |
+
+Two faults of the repair were found by running it on noise: `&xq;`, which is no HTML name, was "undone" again
+and again until the depth limit, and gzip data made by macOS was taken for noise because of its system code.
+
 ## Checked
 
 The last line of pytest on each system:
