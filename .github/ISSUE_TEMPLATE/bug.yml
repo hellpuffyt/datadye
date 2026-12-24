@@ -1,0 +1,24 @@
+name: Missed copy or false alarm
+description: datadye did not find a copy, reported one that is not there, or failed
+labels: [bug]
+body:
+  - type: textarea
+    id: sample
+    attributes:
+      label: The smallest file that shows it, and the person file
+      description: Use only a person from "datadye new". Never paste real logs or real people's data.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did datadye print, and what should it have printed?
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system, Python version and the output of "datadye --version".
+    validations:
+      required: true
