@@ -66,20 +66,20 @@ Before these changes, 21 of the 28 new cases failed.
 
 ## Checked
 
-The last line of pytest on each system, all with the code after the review. The machine was very busy, so the times
-say little:
+The last line of pytest on each system. The macOS runs use the code after both repairs, in a fresh clone. The Linux run
+is from before the second repair and was not repeated. The machine was very busy, so the times say little:
 
 ```text
-macOS 27.0.1, Apple M5, Python 3.10.21       201 passed in 34.45s
-macOS 27.0.1, Apple M5, Python 3.12.14       201 passed in 70.09s (0:01:10)
-macOS 27.0.1, Apple M5, Python 3.14.7        201 passed in 30.34s
-macOS 27.0.1, Apple M5, Python 3.15.3        201 passed in 59.73s
-Alpine container, Linux 6.8, Python 3.13.18  201 passed in 625.22s (0:10:25)
+macOS 27.0.1, Apple M5, Python 3.10.21       234 passed in 45.50s
+macOS 27.0.1, Apple M5, Python 3.12.14       234 passed in 29.76s
+macOS 27.0.1, Apple M5, Python 3.14.7        234 passed in 28.81s
+macOS 27.0.1, Apple M5, Python 3.15.3        234 passed in 37.25s
+Alpine container, Linux 6.8, Python 3.13.18  201 passed in 625.22s (0:10:25), before the second repair
 ```
 
-A Debian-based container passed the 99 tests from before the review. It was not available for the new ones.
+234 is 192 tests plus 42 deliberate faults. Each fault has to be noticed by the test that is named for it.
 
-201 is 164 tests plus 37 deliberate faults. Each fault has to be noticed by the test that is named for it.
+The checks by hand below are also from before the second repair, except where noted.
 
 - `pg_dump` 17.11, plain and with `--column-inserts`: all planted copies were found, with the right table names. One
   copy stood behind a line of text that begins like an `INSERT`; it was listed under the file alone. The `-Fc` dump was
@@ -89,6 +89,9 @@ A Debian-based container passed the 99 tests from before the review. It was not 
   searched".
 - 3,000 random chains of one to four encodings with text in front: one missed, the ambiguous case in
   [limits.md](limits.md), and that run was reported as incomplete.
+- After the second repair: zip files written by `zip`, also stored and encrypted, and by `ditto` on macOS gave no copy
+  twice and no false "not searched". 20 MB of random bytes and 6 MB of random data as indented Base64 gave no finding
+  and no "not searched". Files made only of Base64 or hex lines took 1.4 to 2.4 times as long as before, mixed logs 1.2 times.
 - Speed: 5 MB of log lines in 5.0 seconds of processor time with 60 MB of memory, on a very busy laptop.
 
 Not checked: Windows, dumps written by a real `mysqldump`, logs of a real production system, and CI on GitHub.
