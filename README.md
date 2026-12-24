@@ -81,9 +81,10 @@ the tests probably never used the person and a clean result would mean nothing:
 
 ## How it works
 
-A list of encoded forms to search for stops working when encodings are wrapped in each other, compressed or
-broken across lines. So datadye decodes instead. It undoes everything in a file that looks like an encoding, looks at the result,
-and repeats that up to eight levels deep. If there is more, it says so and ends with exit code 2.
+A list of encoded forms to search for stops working when encodings are wrapped in each other or compressed. So
+datadye decodes instead. It undoes the encodings in the table below, looks at the result, and repeats that up to eight
+levels deep. If there is more, it says so and ends with exit code 2. Base64 and hex can be broken into lines of 32 or
+more characters. Other encodings and layouts are missed without a word; [docs/limits.md](docs/limits.md) lists those we know.
 
 | Copy | What is found |
 |---|---|
@@ -137,7 +138,7 @@ pytest
 ```
 
 The tests plant copies with the encoders of Python's standard library, never with datadye's own code. Then
-`tests/test_faults.py` breaks the program in 37 places, one at a time, and checks that the other tests
+`tests/test_faults.py` breaks the program in 42 places, one at a time, and checks that the other tests
 notice. CI runs them on Linux and macOS.
 
 ## Licence

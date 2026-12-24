@@ -5,8 +5,8 @@ what it cannot notice.
 
 ## Reported as "not searched", with exit code 2
 
-- PDF, Parquet, tar, bzip2, xz, zstd, lz4, 7-Zip, RAR and `pg_dump -Fc` files, and the same formats or a zip file
-  inside Base64 or hex, for example a mail attachment. Unpack them first.
+- PDF, Parquet, tar, bzip2, xz, zstd, lz4, 7-Zip, RAR and `pg_dump -Fc` files. Except for tar, also when they, or a
+  zip file, are inside Base64 or hex, for example a mail attachment, or in the middle of another file. Unpack them first.
 - Compressed data that is cut off or damaged. What can still be read is searched.
 - More than eight encodings inside each other, more than five archives inside each other.
 - More than 16 MiB from one piece of compressed data inside other data, or more than 512 MiB from one file.
@@ -21,11 +21,16 @@ what it cannot notice.
 | An address cut at the front, fewer than 8 characters of it, or fewer than 8 digits of a hash | The same. |
 | Seven digits of the phone number, or the number inside a longer row of digits | Other numbers would match too. |
 | Base64 whose letter case was changed | It cannot be decoded any more. A list for `grep -i` can find it. |
+| Base64 or hex in lines of fewer than 32 characters, or with other characters than spaces, tabs and `>` at the line breaks | Only a value that fits in one line is found. |
+| Base32, Ascii85 and other encodings that the README does not name | Not undone. |
+| Values split by markup, such as an address in two pieces of text in a `.docx` file or with a tag inside in HTML | Only the unbroken value is found. |
+| Hashes stored as raw bytes, for example in a binary column of a SQLite file, and hashes written with colons or spaces | Only hex and Base64 are read. A SQL dump writes binary columns as hex. |
 | Hex with spaces, as from `hexdump -C`; octal escapes; lists of byte numbers in JSON | Not undone. |
 | Other hash algorithms, or a hash of a spelling that is not tried | datadye tries the value as given, in lower and in upper case, the part before the `@`, each name alone, and seven spellings of the phone number. |
-| Data compressed without a gzip or zlib header, such as SAML redirects | It cannot be told apart from noise. |
+| Data compressed without a gzip or zlib header, such as SAML redirects, or by zlib with a window smaller than the usual 32 KB | It cannot be told apart from noise, or only badly. |
 | zlib data inside other data that is cut off within its first few words | The same. |
-| Text in pictures; unusual binary formats; bzip2 or zip data in the middle of a binary file | Unknown formats are searched as raw bytes. |
+| Text in pictures; unusual binary formats; a tar archive in the middle of a file | Unknown formats are searched as raw bytes. |
+| Bytes that a zip file counts as part of a member although no program unpacks them | Only a zip file made for this purpose has them. |
 | The original file name stored inside a `.gz` file | Only the content and the present name are searched. |
 | A copy where the encoding is ambiguous | In `a=48656c6c6f`, `=48` is also quoted-printable. If the same text also has a line wrapped in the middle of a copy, that copy can be missed. |
 
@@ -50,7 +55,8 @@ Use `sqlite3 shop.db .dump > shop.sql` for table names and complete values.
 - `--expect` is satisfied by any part of the person, for example the last name alone, and accepts every form in
   that place. If `users` may hold the address but not its hash, check that
   yourself.
-- The line is where an encoded block starts, not where the copy is inside it.
+- The line is where an encoded block starts, not where the copy is inside it. Lines of Base64 or hex that follow each
+  other directly count as one block, also when each is a value of its own.
 - A line in a compressed file or archive member counts in the unpacked text.
 
 ## Size and speed

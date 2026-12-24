@@ -7,13 +7,16 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import tracemalloc
 import urllib.parse
 import zipfile
 import zlib
+from pathlib import Path
 
 import pytest
 from test_find import DIGITS, EMAIL, NAME, PERSON, SHA, found, places, report
@@ -190,7 +193,8 @@ def test_damaged_zip_member_does_not_stop_the_run(run):
     code, result = run()
     assert code == 1
     assert places(result["unexpected"], run.folder) == ["a.zip!b.txt", "b.zip!b.txt", "c.zip!b.txt"]
-    assert [p for p in places(result["not_searched"], run.folder)] == ["a.zip!a.txt", "b.zip!a.txt", "c.zip!a.txt"]
+    members = [place for place in places(result["not_searched"], run.folder) if "!" in place]
+    assert members == ["a.zip!a.txt", "b.zip!a.txt", "c.zip!a.txt"]
 
 
 # M2: words of other people in place of a table name
@@ -275,3 +279,99 @@ def test_closed_pipe_and_plain_ascii_terminal(run):
     result = subprocess.run(command, stdout=write, stderr=subprocess.PIPE, text=True)
     os.close(write)
     assert result.returncode == 1 and not result.stderr
+
+
+# Second review: whatever stands around a container is searched as well
+
+
+def commented(comment):
+    data = zipped("nothing here")
+    return data[:-2] + len(comment).to_bytes(2, "little") + comment
+
+
+def database(blob):
+    with tempfile.TemporaryDirectory() as folder:
+        db = sqlite3.connect(Path(folder, "a.db"))
+        db.execute("CREATE TABLE files (body BLOB)")
+        db.execute("INSERT INTO files VALUES (?)", (blob,))
+        db.execute("CREATE TABLE users (email)")
+        db.execute("INSERT INTO users VALUES (?)", (EMAIL,))
+        db.commit()
+        db.close()
+        return Path(folder, "a.db").read_bytes()
+
+
+FORM = b'\r\n--x\r\nContent-Disposition: form-data; name="email"\r\n\r\n' + EMAIL.encode() + b"\r\n--x--\r\n"
+AROUND = {
+    "form field after a zip": b"--x\r\n\r\n" + zipped("nothing here") + FORM,
+    "SQLite file with a zip in it": database(zipped("nothing here")),
+    "text with PK before a zip": b"PK=1 signup " + EMAIL.encode() + b"\n" + zipped("nothing here"),
+    "text after a zip": zipped("nothing here") + EMAIL.encode(),
+    "comment of a zip": commented(EMAIL.encode()),
+    "text after gzip": gzip.compress(b"nothing here") + EMAIL.encode(),
+    "text after zlib": zlib.compress(b"nothing here") + EMAIL.encode(),
+    "ASCII after UTF-16": "\ufeffnothing here".encode("utf-16-le") + b"\n" + EMAIL.encode(),
+    "Base64url below a long line": b"A" * 64
+    + b"\n"
+    + base64.urlsafe_b64encode(b"\xff\xfe\xfb>>>?" * 3 + EMAIL.encode()),
+}
+
+
+@pytest.mark.parametrize("name", AROUND)
+def test_what_stands_around_a_container_is_searched(run, name):
+    (run.folder / "data").write_bytes(AROUND[name])
+    code, result = run()
+    assert code == 1
+    assert places(result["unexpected"], run.folder) == ["data"]
+    assert result["unexpected"][0]["field"] == "email"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        zipped(EMAIL) + zipped("nothing here"),
+        b"HEAD\0" + zipped(EMAIL) + b"\0" * 70_000,
+        b"some text " + b"%PDF-1.7\n...",
+        b"HEAD\0" + bz2.compress(EMAIL.encode()) + b"tail",
+    ],
+    ids=["two zips", "zip in a binary file", "PDF after text", "bzip2 in a binary file"],
+)
+def test_a_closed_format_in_the_middle_of_a_file_is_reported(run, data):
+    (run.folder / "data").write_bytes(data)
+    code, result = run()
+    assert code == 2 and places(result["not_searched"], run.folder) == ["data"]
+
+
+def test_a_member_is_not_reported_again_as_part_of_the_whole_file(run):
+    with zipfile.ZipFile(run.folder / "a.zip", "w") as archive:  # stored, so it is also visible from outside
+        archive.writestr(f"{EMAIL}.txt", EMAIL)
+        archive.writestr("b.gz", gzip.compress(EMAIL.encode()))
+        archive.writestr("c.zip", zipped(EMAIL))
+    code, result = run("--expect", "*/a.zip!*")
+    assert code == 0 and result["not_searched"] == []
+
+
+LAYOUTS = {
+    **{f"Base64 {width}": (base64.b64encode, width, "") for width in (40, 48, 57, 60, 64, 76, 80, 100, 128)},
+    "Base64 indented": (base64.b64encode, 64, "    "),
+    "Base64 quoted": (base64.b64encode, 76, "> "),
+    "hex 60": (lambda data: data.hex().encode(), 60, ""),
+    "hex 76 indented": (lambda data: data.hex().encode(), 76, "\t"),
+}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_encoded_text_broken_across_lines(finder, layout):
+    encode, width, before = LAYOUTS[layout]
+    for position in range(150):
+        text = encode(b"x" * position + b" " + EMAIL.encode() + b" " + b"y" * 60).decode()
+        lines = "".join(f"{before}{text[i : i + width]}\n" for i in range(0, len(text), width))
+        assert "email" in {field for field, _, sure in found(finder, f"key:\n{lines}end\n") if sure}, position
+
+
+def test_each_hash_in_a_column_has_its_own_line(run):
+    other = hashlib.sha256(b"other").hexdigest()
+    (run.folder / "a.csv").write_text(f"{other}\n{SHA}\n{other}\n{SHA}\n{SHA[:8]}\n")
+    result = run()[1]
+    assert [(item["line"], item["times"]) for item in result["unexpected"]] == [(2, 2)]
+    assert [item["line"] for item in result["possible"]] == [5]

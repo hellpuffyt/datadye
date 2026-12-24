@@ -19,7 +19,7 @@ FAULTS = {
     ),
     "hex at one alignment only": ("scan.py", "for skip in (0, 1):", "for skip in (0,):", "copy_is_found"),
     "no URL-safe Base64": ("scan.py", "translate(URL_SAFE, ", "translate(None, ", "text_in_front"),
-    "no Base64 across lines": ("scan.py", "{60,}", "{999,}", "copy_is_found"),
+    "no Base64 across lines": ("scan.py", "[A-Za-z0-9+/_-]{32,}(?:", "[A-Za-z0-9+/_-]{999,}(?:", "copy_is_found"),
     "hash only at the start": ("scan.py", "range(0, max(1, len(text) - 11), step)", "range(1)", "text_in_front"),
     "few nested encodings": ("scan.py", "MAX_DEPTH = 8", "MAX_DEPTH = 1", "copy_is_found"),
     "too deep is not reported": (
@@ -65,12 +65,37 @@ FAULTS = {
     "each zip has its own budget": ("files.py", "finder.room -= len(plain)", "pass", "one_budget"),
     "closed formats are not reported": (
         "files.py",
-        "unread.append((name, list(CLOSED)",
-        "str((name, list(CLOSED)",
+        "unread.append((name, closed[0])",
+        "str((name, closed[0])",
         "cannot_be_read",
     ),
     "tar is not reported": ("files.py", 'unread.append((name, "tar', 'str((name, "tar', "cannot_be_read"),
     "large files are cut in silence": ("files.py", "if len(data) > scan.LIMIT:", "if False:", "size_limits"),
+    "text around a zip is thrown away": (
+        "files.py",
+        'return findings, b"\\0".join([*rest, data[position:]])',
+        'return findings, data[: data.find(b"PK")]',
+        "stands_around",
+    ),
+    "text after gzip is thrown away": (
+        "files.py",
+        'plain + b"\\n" + behind if behind else plain',
+        "plain",
+        "stands_around",
+    ),
+    "members are searched twice": (
+        "files.py",
+        "for start, end in sorted(done):",
+        "for start, end in []:",
+        "reported_again",
+    ),
+    "formats in the middle are not reported": (
+        "files.py",
+        'f"holds {kind} data") for kind in sorted(set(closed.values()))',
+        "kind) for kind in ()",
+        "closed_format",
+    ),
+    "hex in one line only": ("scan.py", 'rb"[0-9A-Fa-f]{32,}(?:"', 'rb"[0-9A-Fa-f]{999,}(?:"', "broken_across"),
     "names are not searched": (
         "files.py",
         "result.findings.extend(look_at_name(",

@@ -53,6 +53,17 @@ now a test in `tests/test_review.py`; before the changes, 52 of its 73 cases fai
 Two faults of the repair were found by running it on noise: `&xq;`, which is no HTML name, was "undone" again
 and again until the depth limit, and gzip data made by macOS was taken for noise because of its system code.
 
+A second look at the repaired version found one new mistake and several misses that were not written down:
+
+| Finding | Now |
+|---|---|
+| In a file that contains a zip, text between, after or behind it was thrown away without a word, a mistake made by the first repair | All bytes outside the members are searched, with the archive comment |
+| The same kind of mistake elsewhere, found while repairing it: text after gzip or zlib data was only reported, plain text after UTF-16 was missed, and a second zip or a PDF in the middle of a file was silent | Searched, or reported for formats that are not opened |
+| Base64 and hex were missed in some line widths, indented or quoted | Found in lines of 32 or more characters. 13 layouts are tested, each at 150 positions |
+| Other silent misses were not in the list | Added to [limits.md](limits.md) |
+
+Before these changes, 21 of the 28 new cases failed.
+
 ## Checked
 
 The last line of pytest on each system, all with the code after the review. The machine was very busy, so the times

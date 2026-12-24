@@ -24,9 +24,16 @@ TOO_DEEP = f"more than {MAX_DEPTH} encodings inside each other"
 WINDOW = 4096  # bytes read around an escape sequence
 MAX_ESCAPES = 16384  # escape sequences undone at once; those in the WINDOW behind them are undone one level deeper
 
-HEX = re.compile(rb"[0-9A-Fa-f]{8,}")
+# Lines of an encoded block can be indented or quoted, as in YAML and mail.
+BREAK = rb"\r?\n[ \t>]{0,16}"
+HEX_LINE = re.compile(rb"[0-9A-Fa-f]{8,}")
+HEX = re.compile(
+    rb"[0-9A-Fa-f]{32,}(?:" + BREAK + rb"[0-9A-Fa-f]{32,})*" + BREAK + rb"[0-9A-Fa-f]+"
+    rb"|[0-9A-Fa-f]{8,}"
+)
 BASE64 = re.compile(
-    rb"[A-Za-z0-9+/_-]{60,}\r?\n(?:[A-Za-z0-9+/]{60,76}\r?\n)*[A-Za-z0-9+/]+={0,2}|[A-Za-z0-9+/_-]{11,}"
+    rb"[A-Za-z0-9+/_-]{32,}(?:" + BREAK + rb"[A-Za-z0-9+/_-]{32,})*" + BREAK + rb"[A-Za-z0-9+/_-]+={0,2}"
+    rb"|[A-Za-z0-9+/_-]{11,}"
 )
 WIDE = re.compile(rb"(?:[\t\n\r -~]\0{1,3}){7,}[\t\n\r -~]?")  # UTF-16 and UTF-32
 LONG_TEXT = re.compile(rb"[\t\n\r -~]{32}")
@@ -34,7 +41,7 @@ READABLE = re.compile(rb"[\t\n\r -~]{8}|(?:[\t\n\r -~]\0{1,3}){7}")
 PACKED = re.compile(rb"\x1f\x8b\x08[\0-\x1f](?s:.{4})[\0\2\4][\0-\x1f\xff]|\x78[\x01\x5e\x9c\xda]")
 # Formats that hold text in a way this program does not undo.
 CLOSED = {
-    "PDF": rb"%PDF-[0-9]",
+    "PDF": rb"%PDF-[0-9]\.[0-9]",
     "pg_dump custom format; use plain SQL": rb"PGDMP[\0-\x09]",
     "Parquet": rb"PAR1\x15",
     "bzip2": rb"BZh[1-9](?:1AY&SY|\x17rE8P\x90)",
@@ -54,6 +61,7 @@ ESCAPE = re.compile(
 )
 ESCAPE_NAMES = {"url": "URL-encoded", "mail": "quoted-printable", "string": "string-escaped", "html": "HTML-escaped"}
 STRING_ESCAPES = {b"/": b"/", b"\\": b"\\", b"n": b"\n", b"r": b"\r", b"t": b"\t"}
+BREAKS = b"\r\n\t >="
 URL_SAFE = bytes.maketrans(b"-_", b"+/")
 ALGORITHMS = ("md5", "sha1", "sha256", "sha512")
 
@@ -205,8 +213,11 @@ class Finder:
         for match in HEX.finditer(data):
             if not self.touches(match, places):
                 continue
-            token = match[0]
-            yield from self.find_digest(token.decode().lower(), match.span())
+            token = match[0].translate(None, BREAKS)
+            hits: list[Hit] = []
+            for line in HEX_LINE.finditer(data, *match.span()):
+                hits += self.find_digest(line[0].decode().lower(), line.span())
+            yield from hits or self.find_digest(token.decode().lower(), match.span())
             if len(token) >= 2 * SHORTEST:
                 for skip in (0, 1):
                     even = token[skip : len(token) - (len(token) - skip) % 2]
@@ -216,7 +227,7 @@ class Finder:
         for match in BASE64.finditer(data):
             if not self.touches(match, places):
                 continue
-            token = match[0].translate(URL_SAFE, b"\r\n=")
+            token = match[0].translate(URL_SAFE, BREAKS)
             for skip in range(4):  # any text can be attached to the front, for example a path
                 part = token[skip:]
                 part = part[:-1] if len(part) % 4 == 1 else part

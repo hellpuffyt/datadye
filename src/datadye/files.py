@@ -4,6 +4,7 @@ import io
 import os
 import re
 import stat
+import struct
 import zipfile
 from bisect import bisect_right
 from collections.abc import Iterator
@@ -25,6 +26,7 @@ STATEMENT = re.compile(
     rb"|(?P<end>\\\.)|(?:COPY|INSERT|REPLACE|CREATE|ALTER|DROP|SET|SELECT|UPDATE|DELETE|--))",
     re.MULTILINE,
 )
+ASCII = re.compile(rb"[ -~]{8}")
 MAX_NESTING = 5
 
 
@@ -116,27 +118,29 @@ def look(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], 
         plain, end, problem = finder.unpack(data, 0, scan.LIMIT)
         is_gzip = data[:1] == b"\x1f"
         if is_gzip or not problem or len(plain) > 256:  # else it is text such as "x^2"
-            if not problem and data[end:].strip(b"\0"):
-                problem = "other data after the compressed data"
             if problem:
                 unread.append((name, problem))
-            return look(name, plain, finder, unread, nesting + 1)
-    findings = []
+            behind = data[end:].strip(b"\0")
+            return look(name, plain + b"\n" + behind if behind else plain, finder, unread, nesting + 1)
+    findings: list[Finding] = []
+    binary = b"\0" in data[:8192]
     zip_end = data.rfind(b"PK\x05\x06", -65557)
     if data[:4] == b"PK\x03\x04" or (zip_end >= 0 and zipfile.is_zipfile(io.BytesIO(data))):
-        findings = look_in_zip(name, data, finder, unread, nesting + 1)
-        data = data[: max(0, data.find(b"PK"))]  # a program can stand in front of the archive
-    closed = CLOSED_START.match(data)
-    if closed:
-        unread.append((name, list(CLOSED)[(closed.lastindex or 1) - 1]))
+        # What stands around the members still has to be searched: other text, a comment, a whole database.
+        findings, data = look_in_zip(name, data, finder, unread, nesting + 1)
+        binary = True
+    closed = {match.start(): list(CLOSED)[(match.lastindex or 1) - 1] for match in CLOSED_START.finditer(data)}
+    if 0 in closed and closed[0] != "zip":
+        unread.append((name, closed[0]))
         return findings
+    unread += [(name, f"holds {kind} data") for kind in sorted(set(closed.values()))]
     if data[257:262] == b"ustar":  # its members can be compressed again
         unread.append((name, "tar archive; unpack it first"))
-        return []
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return findings
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") and not ASCII.search(data):  # else it is a mixture; search it as bytes
         data = data.decode("utf-16", "replace").encode("utf-8", "replace")
+        binary = False
 
-    binary = b"\0" in data[:8192]
     tables = [] if binary or ".sql" not in name.lower() else list(find_tables(data))
     groups: dict[tuple[str, str, str, bool], set[int]] = {}
     for hit in finder.find(data):
@@ -153,13 +157,24 @@ def look(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], 
     return sorted(findings, key=lambda finding: (finding.line or 0, finding.place, finding.field, finding.form))
 
 
-def look_in_zip(name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], nesting: int) -> list[Finding]:
+def look_in_zip(
+    name: str, data: bytes, finder: Finder, unread: list[tuple[str, str]], nesting: int
+) -> tuple[list[Finding], bytes]:
+    """Search the members. Return the findings and all bytes that do not belong to a member that was read."""
     findings = []
+    done: list[tuple[int, int]] = []
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entry = archive.start_dir
             for member in archive.infolist():
                 place = f"{name}!{member.filename}"
                 findings += look_at_name(place, member.filename, finder)
+                lengths = struct.unpack("<3H", data[entry + 28 : entry + 34])  # name, extra field, comment
+                done.append((entry + 46, entry + 46 + lengths[0]))
+                entry += 46 + sum(lengths)
+                start = member.header_offset
+                if data[start : start + 4] == b"PK\3\4":
+                    done.append((start, start + 30))
                 try:
                     with archive.open(member) as file:
                         plain = file.read(finder.room + 1)
@@ -170,11 +185,19 @@ def look_in_zip(name: str, data: bytes, finder: Finder, unread: list[tuple[str, 
                     unread.append((place, f"unpacks to more than {scan.LIMIT >> 20} MiB"))
                     plain = plain[: finder.room]
                 finder.room -= len(plain)
-                if not member.is_dir():
+                lengths = struct.unpack("<2H", data[start + 26 : start + 30])  # name, extra field
+                done.append((start, start + 30 + lengths[0]))
+                start += 30 + sum(lengths)
+                done.append((start, start + member.compress_size))
+                if plain:
                     findings += look(place, plain, finder, unread, nesting)
     except Exception as error:
         unread.append((name, str(error) or type(error).__name__))
-    return findings
+    rest, position = [], 0
+    for start, end in sorted(done):
+        rest.append(data[position:start])
+        position = max(position, end)
+    return findings, b"\0".join([*rest, data[position:]])
 
 
 def find_tables(dump: bytes) -> Iterator[tuple[int, str]]:
